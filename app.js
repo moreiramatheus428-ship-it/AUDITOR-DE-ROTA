@@ -754,6 +754,7 @@
   function render() {
     $$('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === S.tab));
     const temDados = S.res && S.res.gaiolas.length;
+    if (typeof VIEWS[S.tab] !== 'function') S.tab = 'dashboard'; // aba desconhecida: volta ao Dashboard
     const mostra = temDados || (S.tab === 'prioridade' && S.res && S.res.rotas.length) || (S.tab === 'aduana' && S.res && S.res.aduana.length);
     $('#view').innerHTML = mostra ? VIEWS[S.tab]() : vazio();
     $('#updated').textContent = S.updated ? 'Atualizado ' + S.updated.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'Sem dados';
