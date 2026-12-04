@@ -365,7 +365,23 @@
     rotas.forEach(r => { const a = A.get(KEY(r.rota)); r.aduDiv = a ? a.diverg : 0; });
     gaiolas.forEach(g => { const r = R.get(KEY(g.rota)); g.onda = r ? r.onda : null; g.doca = (r && r.info && r.info.doca) || ''; });
 
-    return { gaiolas, rotas, kpi, ciclos, ondas, aduana, ajustes, sepHasIds, audLoaded, baseSize: base.size };
+    // Resumo por onda (1 a 5): quais já foram 100% auditadas e o que ainda falta
+    const keysOnda = [1, 2, 3, 4, 5];
+    gaiolas.forEach(g => { if (g.onda != null && !keysOnda.includes(g.onda)) keysOnda.push(g.onda); });
+    if (gaiolas.some(g => g.onda == null)) keysOnda.push('sem');
+    const ondasResumo = keysOnda.map(k => {
+      const gs = gaiolas.filter(g => (g.onda == null ? 'sem' : g.onda) === k), vivas = gs.filter(g => g.status !== 'cancelado');
+      const n = s => vivas.filter(g => g.status === s).length;
+      const ok = n('fechada') + n('ajustada'), naoAud = vivas.filter(g => PENDENTES.includes(g.status)).length;
+      const faltante = vivas.filter(g => g.missingN > 0).length, aMais = vivas.filter(g => g.extraN > 0 && g.missingN === 0).length;
+      const auditada = vivas.length > 0 && naoAud === 0, concluida = auditada && ok === vivas.length;
+      const rotasOnda = new Set(gs.map(g => KEY(g.rota))), rotasOk = [...rotasOnda].filter(rt => gs.filter(g => KEY(g.rota) === rt && g.status !== 'cancelado').every(g => g.status === 'fechada' || g.status === 'ajustada')).length;
+      return { key: k, nome: k === 'sem' ? 'Sem onda' : 'Onda ' + k, gaiolas: gs.length, vivas: vivas.length, ok, naoAud, faltante, aMais, ajustadas: n('ajustada'),
+        rotas: rotasOnda.size, rotasOk, pct: vivas.length ? ok / vivas.length * 100 : 0, auditada, concluida,
+        estado: !vivas.length ? 'vazio' : concluida ? 'concluida' : auditada ? 'auditada' : 'andamento' };
+    });
+
+    return { gaiolas, rotas, kpi, ciclos, ondas, ondasResumo, aduana, ajustes, sepHasIds, audLoaded, baseSize: base.size };
   }
 
   /* =====================================================================
@@ -382,6 +398,9 @@
       const n = 6 + Math.floor(rnd() * 7), ids = [];
       for (let k = 0; k < n; k++) { const id = String(pid++); ids.push(id); base.push({ 'ID Pacote': id, 'Gaiola': nome, 'Rota': rota, 'Descrição': bairros[(i + k) % 12] }); }
       const r = rnd(); let cen = r < 0.12 ? 'pend' : r < 0.2 ? 'canc' : r < 0.5 ? 'ok' : r < 0.65 ? 'falt' : r < 0.78 ? 'mais' : r < 0.9 ? 'aj' : 'emaud';
+      const onda = ((i % 12) % 5) + 1; // exemplo: onda 3 toda concluída, onda 4 auditada com faltante/a mais
+      if (onda === 3) cen = rnd() < 0.5 ? 'ok' : 'aj';
+      if (onda === 4) cen = ['ok', 'falt', 'mais', 'aj'][Math.floor(rnd() * 4)];
       plano.push({ nome, ciclo, rota, ids, cen });
     }
     plano.forEach((p, i) => {
@@ -391,12 +410,15 @@
     plano.forEach((p, i) => {
       if (p.cen === 'pend' || p.cen === 'canc') return;
       const op = ops[i % 5], opF = p.cen === 'emaud' ? '' : ops[(i + 2) % 5];
-      let bip = p.ids.slice();
-      if (p.cen === 'falt') bip = bip.slice(0, bip.length - 1 - (i % 2));
-      if (p.cen === 'aj') { const alvo = bip.pop(); const b = base.find(x => x['ID Pacote'] === alvo); b['Gaiola'] = plano[(i + 1) % 48].nome; b['Rota'] = plano[(i + 1) % 48].rota; }
-      if (p.cen === 'mais') { const outro = plano[(i + 5) % 48].ids[0]; bip.push(outro); }
-      if (p.cen === 'ok' && i % 7 === 0) { /* gaiola OK */ }
-      bip.forEach(id => aud.push({ 'ID Pacote': id, 'Gaiola': p.nome, 'Rota': p.rota, 'Operador Bipou': op, 'Operador Finalizou': opF, 'Tipo': '' }));
+      const hora = m => '03/12/2026 ' + String(6 + Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+      const add = (id, estado, m) => aud.push({ 'ID Pacote': id, 'Gaiola': p.nome, 'Rota': p.rota, 'Data auditoria': hora(m), 'Estado': estado, 'Operador Bipou': op, 'Operador Finalizou': opF });
+      p.ids.forEach((id, k) => {
+        const ultimo = k === p.ids.length - 1;
+        if (p.cen === 'falt' && k >= p.ids.length - 1 - (i % 2)) add(id, 'Faltante', 10 + k);
+        else if (p.cen === 'aj' && ultimo) { add(id, 'Faltante', 10 + k); add(id, 'Correto', 100 + k); } // faltante e depois reauditado
+        else add(id, 'Correto', 10 + k);
+      });
+      if (p.cen === 'mais') add(plano[(i + 5) % 48].ids[0], 'A mais', 40);
     });
     const mk = (kind, rows, nome) => { const headers = Object.keys(rows[0]); return { headers, rows, fileName: nome }; };
     const raw = { sep: mk('sep', sep, 'Separação (exemplo)'), aud: mk('aud', aud, 'Auditoria (exemplo)'), rotas: mk('rotas', rotas, 'Lista de rotas (exemplo)') };
@@ -412,7 +434,7 @@
   /* =====================================================================
      INTERFACE (somente no navegador)
      ===================================================================== */
-  const S = { raw: {}, map: {}, res: null, tab: 'dashboard', ciclo: 'todos', filtro: 'todas', busca: '', divTipo: 'todos', ajFiltro: 'todos', aduFiltro: 'todas', updated: null };
+  const S = { raw: {}, map: {}, res: null, tab: 'dashboard', ciclo: 'todos', filtro: 'todas', busca: '', divTipo: 'todos', ajFiltro: 'todos', aduFiltro: 'todas', onda: null, ondaFiltro: 'todas', updated: null };
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
   let charts = {};
@@ -652,6 +674,41 @@
         <div class="tags">${r.faltante ? `<span class="tag" style="--c:#dc2626">${r.faltante} faltante</span>` : ''}${r.a_mais ? `<span class="tag" style="--c:#d97706">${r.a_mais} a mais</span>` : ''}${r.nao_auditadas ? `<span class="tag" style="--c:#2563eb">${r.nao_auditadas} s/ auditar</span>` : ''}${r.aduDiv ? `<span class="tag" style="--c:#0d9488">${r.aduDiv} na aduana</span>` : ''}</div></div>`).join('')}</div>`;
   }
 
+  const ONDA_EST = {
+    concluida: { txt: 'Concluída 100%', cor: '#16a34a' }, auditada: { txt: 'Auditada, com pendências', cor: '#d97706' },
+    andamento: { txt: 'Em andamento', cor: '#dc2626' }, vazio: { txt: 'Sem gaiolas', cor: '#6b7280' }
+  };
+  function vOndas() {
+    const R = S.res.ondasResumo;
+    if (S.onda !== 'todas' && !R.find(o => String(o.key) === S.onda)) S.onda = String((R.find(o => o.gaiolas) || R[0]).key);
+    const cur = S.onda === 'todas' ? null : R.find(o => String(o.key) === S.onda);
+    const gs = S.res.gaiolas.filter(g => S.onda === 'todas' || String(g.onda == null ? 'sem' : g.onda) === S.onda);
+    const vivas = gs.filter(g => g.status !== 'cancelado');
+    const FIL = {
+      todas: g => true, ok: g => g.status === 'fechada' || g.status === 'ajustada', falta: g => PENDENTES.includes(g.status),
+      faltante: g => g.missingN > 0, a_mais: g => g.extraN > 0, cancelado: g => g.status === 'cancelado'
+    };
+    const chips = [['todas', 'Todas'], ['ok', '100% auditadas'], ['falta', 'Falta auditar'], ['faltante', 'Com faltante'], ['a_mais', 'Com a mais'], ['cancelado', 'Canceladas']];
+    const lista = gs.filter(FIL[S.ondaFiltro] || FIL.todas);
+    const cards = R.map(o => { const e = ONDA_EST[o.estado]; return `<button class="onda-card ${String(o.key) === S.onda ? 'on' : ''}" style="--c:${e.cor}" data-onda="${o.key}">
+        <div class="route-h"><b>${o.nome}</b><span class="pill" style="--c:${e.cor}">${pct(o.pct)}</span></div>
+        <div class="bar" style="margin:8px 0"><i style="width:${Math.min(100, o.pct)}%"></i></div>
+        <div class="onda-st">${e.txt}</div>
+        <div class="route-s">${o.rotasOk}/${o.rotas} rotas · ${o.ok}/${o.vivas} gaiolas</div>
+        <div class="tags">${o.naoAud ? `<span class="tag" style="--c:#2563eb">${o.naoAud} falta auditar</span>` : ''}${o.faltante ? `<span class="tag" style="--c:#dc2626">${o.faltante} faltante</span>` : ''}${o.aMais ? `<span class="tag" style="--c:#d97706">${o.aMais} a mais</span>` : ''}</div></button>`; }).join('');
+    const titulo = cur ? cur.nome : 'Todas as ondas';
+    const rows = lista.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${g.onda ? 'Onda ' + g.onda : '–'}</td><td>${esc(g.doca) || '–'}</td><td>${g.bipados}/${g.esperados}</td><td>${g.extraN || '–'}</td><td>${g.missingN || '–'}</td><td>${badge(g.status)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td><td>${esc(g.opFinal.join(', ')) || '–'}</td></tr>`).join('');
+    const ok = vivas.filter(FIL.ok).length;
+    return `<div class="card"><div class="row between wrap"><h3>Filtro de ondas</h3><button class="btn sm ${S.onda === 'todas' ? '' : 'ghost'}" data-onda="todas">Todas as ondas</button></div>
+      <p class="mut">Clique em uma onda para ver quais gaiolas já foram 100% auditadas, quais ainda faltam e onde teve faltante ou a mais.</p></div>
+      <div class="ondas">${cards}</div>
+      <div class="grid g-kpi">${kpiCard(titulo + ' · % fechadas', pct(vivas.length ? ok / vivas.length * 100 : 0), cur ? ONDA_EST[cur.estado].cor : '#14213d', fmt(ok) + ' de ' + fmt(vivas.length) + ' gaiolas')}${kpiCard('Falta auditar', fmt(vivas.filter(FIL.falta).length), STATUS.pendente.cor)}${kpiCard('Com faltante', fmt(vivas.filter(FIL.faltante).length), STATUS.faltante.cor)}${kpiCard('Com a mais', fmt(vivas.filter(FIL.a_mais).length), STATUS.a_mais.cor)}${kpiCard('100% auditadas', fmt(ok), STATUS.fechada.cor)}${kpiCard('Canceladas', fmt(gs.length - vivas.length), '#6b7280')}</div>
+      <div class="card"><h3>${titulo} · gaiolas <span class="count">${lista.length}</span></h3>
+      <div class="chips">${chips.map(([k, l]) => `<button class="chip ${S.ondaFiltro === k ? 'on' : ''}" data-ofil="${k}">${l} <b>${gs.filter(FIL[k]).length}</b></button>`).join('')}</div>
+      <div class="tw"><table><thead><tr><th>Gaiola</th><th>Ciclo</th><th>Onda</th><th>Doca</th><th>Bipados/Esperados</th><th>A mais</th><th>Faltante</th><th>Situação</th><th>Operador (bipou)</th><th>Operador (finalizou)</th></tr></thead><tbody>${rows || '<tr><td colspan="10" class="mut">Nenhuma gaiola neste filtro.</td></tr>'}</tbody></table></div>
+      ${lista.length > MAXROWS ? `<p class="mut">Mostrando ${MAXROWS} de ${fmt(lista.length)}.</p>` : ''}</div>`;
+  }
+
   function vAduana() {
     const A = S.res.aduana, soma = k => A.reduce((s, a) => s + a[k], 0);
     const lista = A.filter(a => S.aduFiltro === 'todas' || a.diverg > 0);
@@ -693,7 +750,7 @@
   }
 
   /* ---- render geral ---- */
-  const VIEWS = { dashboard: vDashboard, gaiolas: vGaiolas, auditoria: vAuditoria, conclusao: vConclusao, prioridade: vPrioridade, aduana: vAduana, relatorio: vRelatorio };
+  const VIEWS = { dashboard: vDashboard, gaiolas: vGaiolas, auditoria: vAuditoria, conclusao: vConclusao, prioridade: vPrioridade, ondas: vOndas, aduana: vAduana, relatorio: vRelatorio };
   function render() {
     $$('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === S.tab));
     const temDados = S.res && S.res.gaiolas.length;
@@ -708,6 +765,8 @@
     $$('[data-ciclo]').forEach(b => b.onclick = () => { S.ciclo = b.dataset.ciclo; render(); });
     $$('[data-filtro]').forEach(b => b.onclick = () => { S.filtro = b.dataset.filtro; render(); });
     $$('[data-div]').forEach(b => b.onclick = () => { S.divTipo = b.dataset.div; render(); });
+    $$('[data-onda]').forEach(b => b.onclick = () => { S.onda = b.dataset.onda; render(); });
+    $$('[data-ofil]').forEach(b => b.onclick = () => { S.ondaFiltro = b.dataset.ofil; render(); });
     $$('[data-aj]').forEach(b => b.onclick = () => { S.ajFiltro = b.dataset.aj; render(); });
     $$('[data-adu]').forEach(b => b.onclick = () => { S.aduFiltro = b.dataset.adu; render(); });
     $$('[data-g]').forEach(r => r.onclick = () => abrirGaiola(r.dataset.g));
@@ -741,7 +800,10 @@
     if (charts.status) { try { doc.addImage(charts.status.toBase64Image(), 'PNG', 14, y, 90, 55); } catch (e) { } }
     if (charts.ciclo) { try { doc.addImage(charts.ciclo.toBase64Image(), 'PNG', 108, y, 88, 55); } catch (e) { } }
 
-    doc.addPage(); y = titulo('Prioridade por rota e onda (rotas com pendência primeiro)', 18);
+    doc.addPage(); y = titulo('Resultado por onda', 18);
+    doc.autoTable({ startY: y, head: [['Onda', 'Situação', '% fechadas', 'Rotas OK/Total', 'Gaiolas OK/Total', 'Falta auditar', 'Faltante', 'A mais']], body: S.res.ondasResumo.map(o => [o.nome, ONDA_EST[o.estado].txt, pct(o.pct), o.rotasOk + '/' + o.rotas, o.ok + '/' + o.vivas, o.naoAud, o.faltante, o.aMais]), headStyles: head, margin: { left: 14, right: 14 }, styles: { fontSize: 8.5 },
+      didParseCell: d => { if (d.section === 'body' && d.column.index === 1) { const o = S.res.ondasResumo[d.row.index]; const c = o && ONDA_EST[o.estado].cor; d.cell.styles.textColor = c === '#16a34a' ? [22, 163, 74] : c === '#d97706' ? [217, 119, 6] : c === '#dc2626' ? [220, 38, 38] : [107, 114, 128]; d.cell.styles.fontStyle = 'bold'; } } });
+    y = doc.lastAutoTable.finalY + 10; y = titulo('Prioridade por rota e onda (rotas com pendência primeiro)', y);
     doc.autoTable({ startY: y, head: [['Prior.', 'Rota', 'Onda', 'Doca', 'Transportadora', 'Gaiolas OK/Total', 'Faltante', 'A mais', 'Falta auditar', 'Situação']], body: rotas.map(r => [r.prioridade || '–', r.rota, r.onda ? 'Onda ' + r.onda : 'Sem onda', (r.info && r.info.doca) || '–', (r.info && r.info.transp) || '–', r.ok + '/' + r.total, r.faltante, r.a_mais, r.nao_auditadas, r.ring === 'red' ? 'PENDENTE' : r.ring === 'green' ? 'Tudo certo' : 'Sem gaiolas']), headStyles: head, margin: { left: 14, right: 14 }, styles: { fontSize: 8.5 },
       didParseCell: d => { if (d.section === 'body' && d.column.index === 9) { const t = d.cell.raw; d.cell.styles.textColor = t === 'PENDENTE' ? [220, 38, 38] : t === 'Tudo certo' ? [22, 163, 74] : [107, 114, 128]; d.cell.styles.fontStyle = 'bold'; } } });
 
