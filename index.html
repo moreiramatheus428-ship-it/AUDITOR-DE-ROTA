@@ -192,7 +192,9 @@
   <button class="tab" data-tab="relatorio">Relatório</button>
 </nav>
 
-<main id="view"></main>
+<main id="view"><div class="card" id="boot"><h3>Carregando o painel…</h3>
+  <p class="mut">Se esta mensagem não sair em alguns segundos, o arquivo <b>app.js</b> não carregou. Confira se ele está na mesma pasta (ou no mesmo repositório) do index.html e recarregue com Ctrl+F5.</p>
+  <p class="mut" id="boot-err"></p></div></main>
 
 <div id="modal"><div id="modal-body"></div></div>
 <div id="toast" class="toast"></div>
@@ -203,6 +205,12 @@
 <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
 <!-- Estrutura / lógica do projeto -->
-<script src="app.js?v=20261203b"></script>
+<script>
+  window.addEventListener('error', function (e) {
+    var b = document.getElementById('boot-err');
+    if (b) b.textContent = 'Erro encontrado: ' + (e.message || 'falha ao carregar um arquivo') + (e.filename ? ' (' + e.filename.split('/').pop() + ', linha ' + e.lineno + ')' : '');
+  }, true);
+</script>
+<script src="app.js?v=20261205"></script>
 </body>
 </html>
