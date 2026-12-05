@@ -14,7 +14,7 @@
   const KEY = v => txt(v).toUpperCase().replace(/\s+/g, ' ');
   // remove sujeira de leitura no início do código (ex.: ">H1_PM1" vira "H1_PM1")
   const cleanCode = v => txt(v).replace(/^[^A-Za-z0-9]+/, '').trim();
-  const parseBR = s => { const m = txt(s).match(/(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?/); return m ? new Date(+m[3], m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)).getTime() : 0; };
+  const parseBR = s => { const m = txt(s).match(/(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/); return m ? new Date(+m[3], m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime() : 0; };
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   /* ---------- reconhecimento automático de colunas ---------- */
@@ -201,16 +201,17 @@
       g.audRows++; inc(g.rotas, col('aud', r, 'rota')); inc(g.descs, col('aud', r, 'desc'));
       g.ciclo = g.ciclo || cyc(col('aud', r, 'ciclo'), name);
       const dt = col('aud', r, 'data'); if (dt && (!g.data || parseBR(dt) >= parseBR(g.data))) g.data = dt;
-      const isMiss = /falt|miss|short|lost/.test(tipo);
+      const isMiss = /falt|miss|short|lost/.test(tipo), isPend = /pend/.test(tipo); // Pendente = ID voltou a precisar de auditoria
       if (ob) { (isMiss ? g.opF : g.opB).add(ob); if (id) g.opById.set(id, ob); }
       if (of) { g.opF.add(of); g.audFinal = true; }
       if (st) { if (isCancel(st)) g.cancel = true; else if (isFechada(st)) g.audFinal = true; }
       if (id) {
         const gl = IDH.get(id) || []; IDH.set(id, gl);
-        gl.push({ ts: parseBR(col('aud', r, 'data')) || 0, seq: ++gseq, gaiola: name, miss: isMiss, extra: /mais|sobr|excess|extra|surplus|overage|over/.test(tipo), op: ob, data: col('aud', r, 'data') });
+        gl.push({ ts: parseBR(col('aud', r, 'data')) || 0, seq: ++gseq, gaiola: name, miss: isMiss, pend: isPend, extra: /mais|sobr|excess|extra|surplus|overage|over/.test(tipo), op: ob, data: col('aud', r, 'data') });
         const hl = g.hist.get(id) || []; g.hist.set(id, hl);
-        hl.push({ ts: parseBR(col('aud', r, 'data')) || 0, seq: g.audRows, miss: isMiss, extra: /mais|sobr|excess|extra|surplus|overage|over/.test(tipo) });
+        hl.push({ ts: parseBR(col('aud', r, 'data')) || 0, seq: g.audRows, miss: isMiss, pend: isPend, extra: /mais|sobr|excess|extra|surplus|overage|over/.test(tipo) });
         if (/falt|miss|short|lost/.test(tipo)) g.exMissing.add(id);
+        else if (isPend) { /* pendente: ainda não auditado, não conta como bipado */ }
         else {
           g.bipped.add(id);
           if (/mais|sobr|excess|extra|surplus|overage|over/.test(tipo)) g.exExtra.add(id);
@@ -230,13 +231,16 @@
       // Reauditoria: vale o ÚLTIMO estado de cada ID (pela data). Se já teve a mais/faltante e
       // o último registro é "Correto", o ID foi corrigido e a gaiola conta como ajustada.
       if (audHasTipo) {
-        g.exMissing = new Set(); g.exExtra = new Set(); g.fixed = new Set();
+        g.exMissing = new Set(); g.exExtra = new Set(); g.fixed = new Set(); g.pend = new Set(); g.bipped = new Set();
         g.hist.forEach((arr, id) => {
           arr.sort((a, b) => a.ts - b.ts || a.seq - b.seq);
           const last = arr[arr.length - 1];
           const gl = (IDH.get(id) || []).slice().sort((a, b) => a.ts - b.ts || a.seq - b.seq), glast = gl[gl.length - 1];
+          const glastOk = glast && !glast.miss && !glast.extra && !glast.pend;
           // erro nesta gaiola já foi resolvido se o último registro do ID (em qualquer gaiola) é "Correto" e é posterior
-          const resolvido = glast && !glast.miss && !glast.extra && (glast.ts > last.ts || (glast.ts === last.ts && glast.seq > last.seq));
+          const resolvido = glastOk && (glast.ts > last.ts || (glast.ts === last.ts && glast.seq > last.seq));
+          if (last.pend) { if (!resolvido) g.pend.add(id); return; } // Pendente: precisa ser bipado de novo
+          if (!last.miss) g.bipped.add(id);
           if (last.miss || last.extra) {
             if (resolvido) g.fixed.add(id); else if (last.miss) g.exMissing.add(id); else g.exExtra.add(id);
           } else if (arr.some(x => x.miss || x.extra)) g.fixed.add(id);
@@ -276,6 +280,7 @@
       if (g.cancel) status = 'cancelado';
       else if (!audited) status = g.aberta ? 'aberta' : 'pendente';
       else if (!finalizada) status = 'em_auditoria';
+      else if (g.pend && g.pend.size > 0) status = 'em_auditoria'; // ainda há IDs pendentes de reauditoria
       else if (missingN > 0) status = 'faltante';
       else if (extraN > 0) status = 'a_mais';
       else if (regN > 0) status = 'ajustada';
@@ -285,7 +290,7 @@
       const rotasCorretas = [...new Set(items.filter(i => i.tipo === 'a_mais' && i.rotaCorreta).map(i => i.rotaCorreta))];
       gaiolas.push({
         gaiola: g.gaiola, ciclo: g.ciclo || cyc(g.gaiola) || 'N/D', rota: rotaT ? rotaT[0] : g.gaiola, desc: descT ? descT[0] : '',
-        status, audited, finalizada, inSep, data: g.data, esperados: g.expected.size, bipados: g.bipped.size,
+        status, audited, finalizada, inSep, data: g.data, esperados: g.expected.size, bipados: g.bipped.size, pendN: g.pend ? g.pend.size : 0,
         sepPacotes: g.sepRows, sepNa: g.sepNa, sepCam: g.sepCam,
         sepSit: !inSep ? 'nd' : (g.sepNa + g.sepCam > 0 ? (g.sepCam === 0 && g.sepOut === 0 ? 'fechada' : 'aberta') : g.fechadaSep ? 'fechada' : g.aberta ? 'aberta' : 'nd'),
         extraN, missingN, regN, opBipou: [...g.opB], opFinal: [...g.opF], rotasCorretas, items
@@ -299,7 +304,7 @@
       arr.sort((a, b) => a.ts - b.ts || a.seq - b.seq);
       const erros = arr.filter(x => x.miss || x.extra); if (!erros.length) return;
       const last = arr[arr.length - 1], err = erros[erros.length - 1], info = sepInfo.get(id) || {};
-      const corrigido = !last.miss && !last.extra;
+      const corrigido = !last.miss && !last.extra && !last.pend;
       const certa = info.gaiola || (corrigido ? last.gaiola : '');
       ajustes.push({
         id, erro: err.miss ? 'faltante' : 'a_mais', gaiolaErro: err.gaiola, rotaCorreta: certa, rotaSep: info.rota || '',
@@ -456,7 +461,8 @@
   let charts = {};
   const fmt = n => Number(n).toLocaleString('pt-BR');
   const pct = n => n.toFixed(1).replace('.', ',') + '%';
-  const badge = st => `<span class="badge" style="--c:${STATUS[st].cor}">${STATUS[st].label}</span>`;
+  const stB = g => badge(g.status) + (g.pendN ? ` <span class="mut" style="font-size:12px">${g.pendN} pend.</span>` : '');
+  const badge = st =>`<span class="badge" style="--c:${STATUS[st].cor}">${STATUS[st].label}</span>`;
   const MAXROWS = 400;
 
   /* ---- persistência (IndexedDB) ---- */
@@ -631,7 +637,7 @@
     const sepB = g => g.sepSit === 'fechada' ? '<span class="badge" style="--c:#16a34a">Fechada</span>' : g.sepSit === 'aberta' ? '<span class="badge" style="--c:#d97706">Em separação</span>' : '<span class="badge" style="--c:#6b7280">sem dados</span>';
     const SR = S.res.sepResumo;
     const sepKpis = S.raw.sep ? `<div class="grid g-kpi" style="margin-bottom:12px">${kpiCard('Gaiolas fechadas na separação', fmt(SR.fechadas) + ' de ' + fmt(SR.total), STATUS.fechada.cor, pct(SR.pct))}${kpiCard('Em separação', fmt(SR.abertas), STATUS.a_mais.cor, 'ainda com pacote a caminho')}${kpiCard('Pacotes na estação', fmt(SR.na) + ' de ' + fmt(SR.pacotes), STATUS.fechada.cor, fmt(SR.cam) + ' a caminho')}</div>` : '';
-    const rows = lista.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${esc(g.rota)}</td><td>${g.onda ? 'Onda ' + g.onda : '–'}</td><td>${esc(g.doca) || '–'}</td><td>${sepB(g)}</td><td>${g.sepPacotes ? g.sepNa + '/' + g.sepPacotes : '–'}</td><td>${g.bipados}/${g.esperados}</td><td>${g.extraN || '–'}</td><td>${g.missingN || '–'}</td><td>${badge(g.status)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td><td>${esc(g.opFinal.join(', ')) || '–'}</td></tr>`).join('');
+    const rows = lista.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${esc(g.rota)}</td><td>${g.onda ? 'Onda ' + g.onda : '–'}</td><td>${esc(g.doca) || '–'}</td><td>${sepB(g)}</td><td>${g.sepPacotes ? g.sepNa + '/' + g.sepPacotes : '–'}</td><td>${g.bipados}/${g.esperados}</td><td>${g.extraN || '–'}</td><td>${g.missingN || '–'}</td><td>${stB(g)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td><td>${esc(g.opFinal.join(', ')) || '–'}</td></tr>`).join('');
     return `${sepKpis}<div class="card"><div class="filters">
       <div class="seg">${['todos'].concat(CICLOS.filter(c => c !== 'N/D' || S.res.ciclos['N/D'].total)).map(c => `<button class="${S.ciclo === c ? 'on' : ''}" data-ciclo="${c}">${c === 'todos' ? 'Todos os ciclos' : c} <b style="font-weight:600;opacity:.7">${c === 'todos' ? S.res.gaiolas.length : S.res.ciclos[c].total}</b></button>`).join('')}</div>
       <input id="busca" class="search" placeholder="Buscar gaiola, rota ou ID do pacote…" value="${esc(S.busca)}"></div>
@@ -649,7 +655,7 @@
     const tipoTxt = t => t === 'a_mais' ? '<span class="badge" style="--c:#d97706">A mais</span>' : t === 'nao_localizado' ? '<span class="badge" style="--c:#d97706">A mais · ID não localizado</span>' : '<span class="badge" style="--c:#dc2626">Faltante</span>';
     return `<div class="card"><div class="row between"><h3>Gaiolas que faltam auditar <span class="count">${falta.length}</span></h3></div>
       <div class="tw"><table><thead><tr><th>Gaiola</th><th>Ciclo</th><th>Rota</th><th>Descrição</th><th>Pacotes</th><th>Situação</th><th>Operador (bipou)</th></tr></thead><tbody>
-      ${falta.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${esc(g.rota)}</td><td>${esc(g.desc) || '–'}</td><td>${g.esperados}</td><td>${badge(g.status)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td></tr>`).join('') || '<tr><td colspan="7" class="mut">Todas as gaiolas já foram auditadas.</td></tr>'}</tbody></table></div></div>
+      ${falta.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${esc(g.rota)}</td><td>${esc(g.desc) || '–'}</td><td>${g.esperados}</td><td>${stB(g)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td></tr>`).join('') || '<tr><td colspan="7" class="mut">Todas as gaiolas já foram auditadas.</td></tr>'}</tbody></table></div></div>
       <div class="card"><div class="row between"><h3>Divergências por ID <span class="count">${lista.length}</span></h3>
         <div class="seg">${[['todos', 'Todos'], ['a_mais', 'A mais'], ['faltante', 'Faltante']].map(([k, l]) => `<button class="${f === k ? 'on' : ''}" data-div="${k}">${l}</button>`).join('')}</div></div>
       <p class="mut">Cada ID foi confrontado com a Separação: a gaiola/rota corretas vêm de onde o ID foi separado.</p>
@@ -717,7 +723,7 @@
         <div class="route-s">${o.rotasOk}/${o.rotas} rotas · ${o.ok}/${o.vivas} gaiolas</div>
         <div class="tags">${o.naoAud ? `<span class="tag" style="--c:#2563eb">${o.naoAud} falta auditar</span>` : ''}${o.faltante ? `<span class="tag" style="--c:#dc2626">${o.faltante} faltante</span>` : ''}${o.aMais ? `<span class="tag" style="--c:#d97706">${o.aMais} a mais</span>` : ''}</div></button>`; }).join('');
     const titulo = cur ? cur.nome : 'Todas as ondas';
-    const rows = lista.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${g.onda ? 'Onda ' + g.onda : '–'}</td><td>${esc(g.doca) || '–'}</td><td>${g.bipados}/${g.esperados}</td><td>${g.extraN || '–'}</td><td>${g.missingN || '–'}</td><td>${badge(g.status)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td><td>${esc(g.opFinal.join(', ')) || '–'}</td></tr>`).join('');
+    const rows = lista.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${g.onda ? 'Onda ' + g.onda : '–'}</td><td>${esc(g.doca) || '–'}</td><td>${g.bipados}/${g.esperados}</td><td>${g.extraN || '–'}</td><td>${g.missingN || '–'}</td><td>${stB(g)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td><td>${esc(g.opFinal.join(', ')) || '–'}</td></tr>`).join('');
     const ok = vivas.filter(FIL.ok).length;
     return `<div class="card"><div class="row between wrap"><h3>Filtro de ondas</h3><button class="btn sm ${S.onda === 'todas' ? '' : 'ghost'}" data-onda="todas">Todas as ondas</button></div>
       <p class="mut">Clique em uma onda para ver quais gaiolas já foram 100% auditadas, quais ainda faltam e onde teve faltante ou a mais.</p></div>
@@ -754,7 +760,7 @@
     const g = S.res.gaiolas.find(x => x.gaiola === nome); if (!g) return;
     const tipoTxt = t => ({ a_mais: 'A mais', nao_localizado: 'A mais (ID não localizado)', faltante: 'Faltante', corrigido: 'Corrigido (reauditado como correto)', regularizado: 'Regularizado (sistema confirma aqui)', regularizado_falt: 'Regularizado (sistema indica outra gaiola)' }[t]);
     $('#modal-body').innerHTML = `<div class="row between"><h3>${esc(g.gaiola)} ${badge(g.status)}</h3><button class="btn sm ghost" id="m-x">Fechar</button></div>
-      <div class="facts"><div><span>Ciclo</span><b>${g.ciclo}</b></div><div><span>Rota</span><b>${esc(g.rota) || '–'}</b></div><div><span>Bipados/Esperados</span><b>${g.bipados}/${g.esperados}</b></div><div><span>Operador que bipou</span><b>${esc(g.opBipou.join(', ')) || '–'}</b></div><div><span>Operador que finalizou</span><b>${esc(g.opFinal.join(', ')) || '–'}</b></div><div><span>Rota correta p/ atrelar</span><b>${esc(g.rotasCorretas.join(', ')) || '–'}</b></div><div><span>Última auditoria</span><b>${esc(g.data) || '–'}</b></div></div>
+      <div class="facts"><div><span>Ciclo</span><b>${g.ciclo}</b></div><div><span>Rota</span><b>${esc(g.rota) || '–'}</b></div><div><span>Bipados/Esperados</span><b>${g.bipados}/${g.esperados}</b></div><div><span>Operador que bipou</span><b>${esc(g.opBipou.join(', ')) || '–'}</b></div><div><span>Operador que finalizou</span><b>${esc(g.opFinal.join(', ')) || '–'}</b></div><div><span>Rota correta p/ atrelar</span><b>${esc(g.rotasCorretas.join(', ')) || '–'}</b></div><div><span>Última auditoria</span><b>${esc(g.data) || '–'}</b></div><div><span>IDs pendentes (reauditar)</span><b>${g.pendN || 0}</b></div></div>
       <div class="tw"><table><thead><tr><th>ID</th><th>Resultado</th><th>Gaiola correta</th><th>Rota correta</th><th>Parada</th><th>Ponto</th><th>Localização</th><th>Detalhe</th></tr></thead><tbody>${g.items.map(i => `<tr><td><b>${esc(i.id)}</b></td><td>${tipoTxt(i.tipo)}</td><td>${esc(i.gaiolaCorreta) || '<span style="color:#d97706">não consta na separação</span>'}</td><td>${esc(i.rotaCorreta) || '<span style="color:#d97706">não consta na separação</span>'}</td><td>${esc(i.parada) || '–'}</td><td>${esc(i.ponto) || '–'}</td><td>${esc(i.local) || '–'}</td><td>${esc(i.detalhe) || '–'}</td></tr>`).join('') || '<tr><td colspan="8" class="mut">Sem divergências de ID nesta gaiola.</td></tr>'}</tbody></table></div>`;
     $('#modal').classList.add('show'); $('#m-x').onclick = fecharModal;
   }
