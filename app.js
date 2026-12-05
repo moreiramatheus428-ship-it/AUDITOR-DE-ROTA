@@ -164,7 +164,7 @@
       if (!G.has(name)) G.set(name, {
         gaiola: name, rotas: {}, descs: {}, ciclo: '', expected: new Set(), bipped: new Set(),
         hist: new Map(), fixed: new Set(), exMissing: new Set(), exExtra: new Set(), opB: new Set(), opF: new Set(), opById: new Map(),
-        sepRows: 0, audRows: 0, data: '', sepStatus: [], audFinal: false, cancel: false, aberta: false, fechadaSep: false
+        sepRows: 0, sepNa: 0, sepCam: 0, sepOut: 0, audRows: 0, data: '', sepStatus: [], audFinal: false, cancel: false, aberta: false, fechadaSep: false
       });
       return G.get(name);
     };
@@ -176,6 +176,11 @@
       const name = txt(col('sep', r, 'gaiola')) || txt(col('sep', r, 'rota')); if (!name) return;
       const g = get(name), id = KEY(col('sep', r, 'id')), rota = col('sep', r, 'rota'), desc = col('sep', r, 'desc'), st = col('sep', r, 'status');
       g.sepRows++; inc(g.rotas, rota); inc(g.descs, desc);
+      // Localização do pacote: "Na estação" = pacote já separado; "Caminho para a estação" = ainda não chegou
+      const loc = norm(col('sep', r, 'local'));
+      if (/caminho|a caminho|en route|on the way|transit|rumo/.test(loc)) g.sepCam++;
+      else if (/na estacao|in station|at station|estacao/.test(loc)) g.sepNa++;
+      else g.sepOut++;
       g.ciclo = g.ciclo || cyc(col('sep', r, 'ciclo'), name);
       if (st) { if (isCancel(st)) g.cancel = true; else if (isAberta(st)) g.aberta = true; else if (isFechada(st)) g.fechadaSep = true; }
       if (id) { sepHasIds = true; g.expected.add(id); sepInfo.set(id, { gaiola: name, rota, desc, parada: col('sep', r, 'parada'), ponto: col('sep', r, 'ponto'), local: col('sep', r, 'local'), detalhe: col('sep', r, 'detalhe') }); }
@@ -281,6 +286,8 @@
       gaiolas.push({
         gaiola: g.gaiola, ciclo: g.ciclo || cyc(g.gaiola) || 'N/D', rota: rotaT ? rotaT[0] : g.gaiola, desc: descT ? descT[0] : '',
         status, audited, finalizada, inSep, data: g.data, esperados: g.expected.size, bipados: g.bipped.size,
+        sepPacotes: g.sepRows, sepNa: g.sepNa, sepCam: g.sepCam,
+        sepSit: !inSep ? 'nd' : (g.sepNa + g.sepCam > 0 ? (g.sepCam === 0 && g.sepOut === 0 ? 'fechada' : 'aberta') : g.fechadaSep ? 'fechada' : g.aberta ? 'aberta' : 'nd'),
         extraN, missingN, regN, opBipou: [...g.opB], opFinal: [...g.opF], rotasCorretas, items
       });
     });
@@ -365,6 +372,15 @@
     rotas.forEach(r => { const a = A.get(KEY(r.rota)); r.aduDiv = a ? a.diverg : 0; });
     gaiolas.forEach(g => { const r = R.get(KEY(g.rota)); g.onda = r ? r.onda : null; g.doca = (r && r.info && r.info.doca) || ''; });
 
+    // Resumo da Separação: gaiolas fechadas (todos os pacotes na estação) x em separação
+    const sepV = gaiolas.filter(g => g.inSep && g.status !== 'cancelado');
+    const sepResumo = {
+      total: sepV.length, fechadas: sepV.filter(g => g.sepSit === 'fechada').length, abertas: sepV.filter(g => g.sepSit === 'aberta').length,
+      nd: sepV.filter(g => g.sepSit === 'nd').length, pacotes: sepV.reduce((s, g) => s + g.sepPacotes, 0),
+      na: sepV.reduce((s, g) => s + g.sepNa, 0), cam: sepV.reduce((s, g) => s + g.sepCam, 0)
+    };
+    sepResumo.pct = sepResumo.total ? sepResumo.fechadas / sepResumo.total * 100 : 0;
+
     // Resumo por onda (1 a 5): quais já foram 100% auditadas e o que ainda falta
     const keysOnda = [1, 2, 3, 4, 5];
     gaiolas.forEach(g => { if (g.onda != null && !keysOnda.includes(g.onda)) keysOnda.push(g.onda); });
@@ -381,7 +397,7 @@
         estado: !vivas.length ? 'vazio' : concluida ? 'concluida' : auditada ? 'auditada' : 'andamento' };
     });
 
-    return { gaiolas, rotas, kpi, ciclos, ondas, ondasResumo, aduana, ajustes, sepHasIds, audLoaded, baseSize: base.size };
+    return { gaiolas, rotas, kpi, ciclos, ondas, ondasResumo, sepResumo, aduana, ajustes, sepHasIds, audLoaded, baseSize: base.size };
   }
 
   /* =====================================================================
@@ -405,7 +421,7 @@
     }
     plano.forEach((p, i) => {
       const sepStatus = p.cen === 'canc' ? 'Cancelada' : (p.cen === 'pend' && i % 2 ? 'Não fechada' : 'Fechada');
-      p.ids.forEach(id => sep.push({ 'ID Pacote': id, 'Gaiola': p.nome, 'Rota': p.rota, 'Ciclo': p.ciclo, 'Status': sepStatus }));
+      p.ids.forEach((id, k) => sep.push({ 'ID Pacote': id, 'Gaiola': p.nome, 'Rota': p.rota, 'Ciclo': p.ciclo, 'Status': sepStatus, 'Localização do pacote': (p.cen === 'pend' && k >= p.ids.length - 2) ? 'Caminho para a estação' : 'Na estação' }));
     });
     plano.forEach((p, i) => {
       if (p.cen === 'pend' || p.cen === 'canc') return;
@@ -569,7 +585,8 @@
       return true;
     });
     const pass = (g, f) => f === 'todas' ? true : f === 'fechada' ? g.status === 'fechada' : f === 'a_mais' ? g.extraN > 0 : f === 'faltante' ? g.missingN > 0 :
-      f === 'cancelado' ? g.status === 'cancelado' : f === 'ajustada' ? g.status === 'ajustada' : f === 'pendente' ? PENDENTES.includes(g.status) : true;
+      f === 'cancelado' ? g.status === 'cancelado' : f === 'ajustada' ? g.status === 'ajustada' : f === 'pendente' ? PENDENTES.includes(g.status) :
+      f === 'sep_fechada' ? g.sepSit === 'fechada' && g.status !== 'cancelado' : f === 'sep_aberta' ? g.sepSit === 'aberta' && g.status !== 'cancelado' : true;
     return { base, pass, lista: base.filter(g => pass(g, S.filtro)) };
   }
 
@@ -610,13 +627,16 @@
 
   function vGaiolas() {
     const { base, pass, lista } = filtrar();
-    const chips = [['todas', 'Todas'], ['fechada', 'Fechadas 100%'], ['a_mais', 'Com a mais'], ['faltante', 'Com faltante'], ['ajustada', 'Ajustadas'], ['pendente', 'Falta auditar'], ['cancelado', 'Canceladas']];
-    const rows = lista.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${esc(g.rota)}</td><td>${g.onda ? 'Onda ' + g.onda : '–'}</td><td>${esc(g.doca) || '–'}</td><td>${g.bipados}/${g.esperados}</td><td>${g.extraN || '–'}</td><td>${g.missingN || '–'}</td><td>${badge(g.status)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td><td>${esc(g.opFinal.join(', ')) || '–'}</td></tr>`).join('');
-    return `<div class="card"><div class="filters">
+    const chips = [['todas', 'Todas'], ['fechada', 'Fechadas 100%'], ['a_mais', 'Com a mais'], ['faltante', 'Com faltante'], ['ajustada', 'Ajustadas'], ['pendente', 'Falta auditar'], ['cancelado', 'Canceladas'], ['sep_fechada', 'Fechadas na separação'], ['sep_aberta', 'Em separação']];
+    const sepB = g => g.sepSit === 'fechada' ? '<span class="badge" style="--c:#16a34a">Fechada</span>' : g.sepSit === 'aberta' ? '<span class="badge" style="--c:#d97706">Em separação</span>' : '<span class="badge" style="--c:#6b7280">sem dados</span>';
+    const SR = S.res.sepResumo;
+    const sepKpis = S.raw.sep ? `<div class="grid g-kpi" style="margin-bottom:12px">${kpiCard('Gaiolas fechadas na separação', fmt(SR.fechadas) + ' de ' + fmt(SR.total), STATUS.fechada.cor, pct(SR.pct))}${kpiCard('Em separação', fmt(SR.abertas), STATUS.a_mais.cor, 'ainda com pacote a caminho')}${kpiCard('Pacotes na estação', fmt(SR.na) + ' de ' + fmt(SR.pacotes), STATUS.fechada.cor, fmt(SR.cam) + ' a caminho')}</div>` : '';
+    const rows = lista.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${esc(g.rota)}</td><td>${g.onda ? 'Onda ' + g.onda : '–'}</td><td>${esc(g.doca) || '–'}</td><td>${sepB(g)}</td><td>${g.sepPacotes ? g.sepNa + '/' + g.sepPacotes : '–'}</td><td>${g.bipados}/${g.esperados}</td><td>${g.extraN || '–'}</td><td>${g.missingN || '–'}</td><td>${badge(g.status)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td><td>${esc(g.opFinal.join(', ')) || '–'}</td></tr>`).join('');
+    return `${sepKpis}<div class="card"><div class="filters">
       <div class="seg">${['todos'].concat(CICLOS.filter(c => c !== 'N/D' || S.res.ciclos['N/D'].total)).map(c => `<button class="${S.ciclo === c ? 'on' : ''}" data-ciclo="${c}">${c === 'todos' ? 'Todos os ciclos' : c} <b style="font-weight:600;opacity:.7">${c === 'todos' ? S.res.gaiolas.length : S.res.ciclos[c].total}</b></button>`).join('')}</div>
       <input id="busca" class="search" placeholder="Buscar gaiola, rota ou ID do pacote…" value="${esc(S.busca)}"></div>
       <div class="chips">${chips.map(([k, l]) => `<button class="chip ${S.filtro === k ? 'on' : ''}" data-filtro="${k}">${l} <b>${base.filter(g => pass(g, k)).length}</b></button>`).join('')}</div>
-      <div class="tw"><table><thead><tr><th>Gaiola</th><th>Ciclo</th><th>Rota</th><th>Onda</th><th>Doca</th><th>Bipados/Esperados</th><th>A mais</th><th>Faltante</th><th>Situação</th><th>Operador (bipou)</th><th>Operador (finalizou)</th></tr></thead><tbody>${rows || '<tr><td colspan="11" class="mut">Nenhuma gaiola neste filtro.</td></tr>'}</tbody></table></div>
+      <div class="tw"><table><thead><tr><th>Gaiola</th><th>Ciclo</th><th>Rota</th><th>Onda</th><th>Doca</th><th>Separação</th><th>Na estação</th><th>Bipados/Esperados</th><th>A mais</th><th>Faltante</th><th>Situação (auditoria)</th><th>Operador (bipou)</th><th>Operador (finalizou)</th></tr></thead><tbody>${rows || '<tr><td colspan="13" class="mut">Nenhuma gaiola neste filtro.</td></tr>'}</tbody></table></div>
       ${lista.length > MAXROWS ? `<p class="mut">Mostrando ${MAXROWS} de ${fmt(lista.length)}. Use a busca para refinar.</p>` : ''}</div>`;
   }
 
