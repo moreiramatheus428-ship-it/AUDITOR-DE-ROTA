@@ -124,7 +124,7 @@
   const CICLOS = ['AM', 'PM', 'SD', 'CPM', 'N/D'];
   const isCancel = s => /cancel/.test(norm(s));
   const isAberta = s => /nao fech|n fech|abert|pendente|open|nao finaliz|andamento|pending|not clos|unclos|not final|not complet|incomplete|in progress/.test(norm(s));
-  const isFechada = s => !isAberta(s) && /fechad|closed|finaliz|final|conclu|complet|done/.test(norm(s));
+  const isFechada = s => !isAberta(s) && /fechad|closed|finaliz|final|conclu|complet|done|encerr/.test(norm(s));
   const parseOnda = v => { const m = txt(v).match(/\d+/); return m ? parseInt(m[0], 10) : null; };
 
   const STATUS = {
@@ -199,6 +199,13 @@
       if (!name && id && sepInfo.has(id)) name = sepInfo.get(id).gaiola;
       if (!name) return;
       const g = get(name), tipo = norm(col('aud', r, 'tipo')), ob = col('aud', r, 'opBipou'), of = col('aud', r, 'opFinal'), st = col('aud', r, 'status');
+      // Auditoria cancelada (Estado = Cancelada): não vale como auditoria; fica registrada à parte
+      if (isCancel(st) || /cancel/.test(tipo)) {
+        const c = g.canc || (g.canc = { recs: [], cCor: 0, cMais: 0, cFalt: 0 }), cts = parseBR(col('aud', r, 'data')) || 0;
+        c.recs.push({ ts: cts, op: ob || of }); g.cancTs = Math.max(g.cancTs || 0, cts);
+        if (/falt|miss|short|lost/.test(tipo)) c.cFalt++; else if (/mais|sobr|excess|extra|surplus|overage|over/.test(tipo)) c.cMais++; else if (/corret|correct|found|ok/.test(tipo)) c.cCor++;
+        return;
+      }
       g.audRows++; inc(g.rotas, col('aud', r, 'rota')); inc(g.descs, col('aud', r, 'desc'));
       g.ciclo = g.ciclo || cyc(col('aud', r, 'ciclo'), name);
       const dt = col('aud', r, 'data'); if (dt && (!g.data || parseBR(dt) >= parseBR(g.data))) g.data = dt;
@@ -206,7 +213,7 @@
       const isMiss = /falt|miss|short|lost/.test(tipo), isPend = /pend/.test(tipo); // Pendente = ID voltou a precisar de auditoria
       if (ob) { (isMiss ? g.opF : g.opB).add(ob); if (id) g.opById.set(id, ob); }
       if (of) { g.opF.add(of); g.audFinal = true; }
-      if (st) { if (isCancel(st)) g.cancel = true; else if (isFechada(st)) g.audFinal = true; }
+      if (st && isFechada(st)) g.audFinal = true;
       if (id) {
         const gl = IDH.get(id) || []; IDH.set(id, gl);
         gl.push({ ts: parseBR(col('aud', r, 'data')) || 0, seq: ++gseq, gaiola: name, miss: isMiss, pend: isPend, extra: /mais|sobr|excess|extra|surplus|overage|over/.test(tipo), op: ob, data: col('aud', r, 'data') });
@@ -232,7 +239,18 @@
       const d = new Date(ult.ts), p = n => String(n).padStart(2, '0');
       return { auditor: ult.op, duracao: Math.max(1, Math.round((ult.ts - ini.ts) / 60000)), ultimaTs: ult.ts, ultima: p(d.getHours()) + ':' + p(d.getMinutes()) + ' | ' + p(d.getDate()) + '/' + MESES[d.getMonth()] };
     };
+    // gaiola só fica "cancelada" se não houver nenhuma auditoria válida; a sessão cancelada aparece à parte
+    G.forEach(g => { if (g.canc && g.audRows === 0) g.cancel = true; });
     const top = o => Object.entries(o).sort((a, b) => b[1] - a[1])[0];
+    const sepLoaded = !!(raw.sep && raw.sep.rows && raw.sep.rows.length);
+    // Rotas da Lista de rotas que não aparecem em nenhuma planilha de auditoria/separação entram como "falta auditar"
+    // (ex.: rota encerrada na separação e ainda sem auditoria)
+    ((raw.rotas && raw.rotas.rows) || []).forEach(r => {
+      const nome = txt(col('rotas', r, 'rota')); if (!nome) return;
+      const k = KEY(nome); let achou = G.has(nome);
+      if (!achou) G.forEach(g => { if (KEY(g.gaiola) === k || Object.keys(g.rotas).some(x => KEY(x) === k)) achou = true; });
+      if (!achou) { const g = get(nome); inc(g.rotas, nome); }
+    });
     const gaiolas = [];
     G.forEach(g => {
       const audited = g.audRows > 0;
@@ -304,9 +322,11 @@
         gaiola: g.gaiola, ciclo: g.ciclo || cyc(g.gaiola) || 'N/D', rota: rotaT ? rotaT[0] : g.gaiola, desc: descT ? descT[0] : '',
         status, audited, finalizada, inSep, data: g.data, esperados: g.expected.size, bipados: g.bipped.size, pendN: g.pend ? g.pend.size : 0,
         cCor: g.cCor, cMais: g.cMais, cFalt: g.cFalt, ...sessao(g.recs),
+        canc: g.canc ? { cCor: g.canc.cCor, cMais: g.canc.cMais, cFalt: g.canc.cFalt, ...sessao(g.canc.recs) } : null,
         audCon: audited && status !== 'em_auditoria' && status !== 'cancelado',
         sepPacotes: g.sepRows, sepNa: g.sepNa, sepCam: g.sepCam,
-        sepSit: !inSep ? 'nd' : (g.sepNa + g.sepCam > 0 ? (g.sepCam === 0 && g.sepOut === 0 ? 'fechada' : 'aberta') : g.fechadaSep ? 'fechada' : g.aberta ? 'aberta' : 'nd'),
+        // Separação lista só PENDENTES (na estação / a caminho). Sem pendente = encerrada (100% separada).
+        sepSit: !sepLoaded ? 'nd' : (g.aberta ? 'aberta' : g.fechadaSep && g.sepRows === 0 ? 'fechada' : g.sepRows > 0 ? 'aberta' : 'fechada'),
         extraN, missingN, regN, opBipou: [...g.opB], opFinal: [...g.opF], rotasCorretas, items
       });
     });
@@ -397,10 +417,11 @@
       total: audG.length, concluidas: audG.filter(g => g.audCon).length, andamento: audG.filter(g => !g.audCon).length,
       cor: audG.reduce((s, g) => s + g.cCor, 0), mais: audG.reduce((s, g) => s + g.cMais, 0), falt: audG.reduce((s, g) => s + g.cFalt, 0), pend: audG.reduce((s, g) => s + g.pendN, 0)
     };
+    audResumo.canceladas = gaiolas.filter(g => g.canc).length;
     audResumo.pacotes = audResumo.cor + audResumo.mais + audResumo.falt;
 
     // Resumo da Separação: gaiolas fechadas (todos os pacotes na estação) x em separação
-    const sepV = gaiolas.filter(g => g.inSep && g.status !== 'cancelado');
+    const sepV = sepLoaded ? gaiolas.filter(g => g.status !== 'cancelado') : [];
     const sepResumo = {
       total: sepV.length, fechadas: sepV.filter(g => g.sepSit === 'fechada').length, abertas: sepV.filter(g => g.sepSit === 'aberta').length,
       nd: sepV.filter(g => g.sepSit === 'nd').length, pacotes: sepV.reduce((s, g) => s + g.sepPacotes, 0),
@@ -614,7 +635,7 @@
     });
     const pass = (g, f) => f === 'todas' ? true : f === 'fechada' ? g.status === 'fechada' : f === 'a_mais' ? g.extraN > 0 : f === 'faltante' ? g.missingN > 0 :
       f === 'cancelado' ? g.status === 'cancelado' : f === 'ajustada' ? g.status === 'ajustada' : f === 'pendente' ? PENDENTES.includes(g.status) :
-      f === 'sep_fechada' ? g.sepSit === 'fechada' && g.status !== 'cancelado' : f === 'sep_aberta' ? g.sepSit === 'aberta' && g.status !== 'cancelado' : true;
+      f === 'sep_fechada' ? g.sepSit === 'fechada' && g.status !== 'cancelado' : f === 'sep_aberta' ? g.sepSit === 'aberta' && g.status !== 'cancelado' : f === 'sep_sem_aud' ? g.sepSit === 'fechada' && PENDENTES.includes(g.status) : true;
     return { base, pass, lista: base.filter(g => pass(g, S.filtro)) };
   }
 
@@ -655,16 +676,16 @@
 
   function vGaiolas() {
     const { base, pass, lista } = filtrar();
-    const chips = [['todas', 'Todas'], ['fechada', 'Fechadas 100%'], ['a_mais', 'Com a mais'], ['faltante', 'Com faltante'], ['ajustada', 'Ajustadas'], ['pendente', 'Falta auditar'], ['cancelado', 'Canceladas'], ['sep_fechada', 'Fechadas na separação'], ['sep_aberta', 'Em separação']];
-    const sepB = g => g.sepSit === 'fechada' ? '<span class="badge" style="--c:#16a34a">Fechada</span>' : g.sepSit === 'aberta' ? '<span class="badge" style="--c:#d97706">Em separação</span>' : '<span class="badge" style="--c:#6b7280">sem dados</span>';
+    const chips = [['todas', 'Todas'], ['fechada', 'Fechadas 100%'], ['a_mais', 'Com a mais'], ['faltante', 'Com faltante'], ['ajustada', 'Ajustadas'], ['pendente', 'Falta auditar'], ['cancelado', 'Canceladas'], ['sep_fechada', 'Fechadas na separação'], ['sep_aberta', 'Em separação'], ['sep_sem_aud', 'Separação fechada · falta auditar']];
+    const sepB = g => g.sepSit === 'fechada' ? '<span class="badge" style="--c:#16a34a">Fechada 100% na separação</span>' : g.sepSit === 'aberta' ? '<span class="badge" style="--c:#d97706">Em separação</span>' : '<span class="badge" style="--c:#6b7280">sem dados</span>';
     const SR = S.res.sepResumo;
-    const sepKpis = S.raw.sep ? `<div class="grid g-kpi" style="margin-bottom:12px">${kpiCard('Gaiolas fechadas na separação', fmt(SR.fechadas) + ' de ' + fmt(SR.total), STATUS.fechada.cor, pct(SR.pct))}${kpiCard('Em separação', fmt(SR.abertas), STATUS.a_mais.cor, 'ainda com pacote a caminho')}${kpiCard('Pacotes na estação', fmt(SR.na) + ' de ' + fmt(SR.pacotes), STATUS.fechada.cor, fmt(SR.cam) + ' a caminho')}</div>` : '';
-    const rows = lista.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${esc(g.rota)}</td><td>${g.onda ? 'Onda ' + g.onda : '–'}</td><td>${esc(g.doca) || '–'}</td><td>${sepB(g)}</td><td>${g.sepPacotes ? g.sepNa + '/' + g.sepPacotes : '–'}</td><td>${g.bipados}/${g.esperados}</td><td>${g.extraN || '–'}</td><td>${g.missingN || '–'}</td><td>${stB(g)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td><td>${esc(g.opFinal.join(', ')) || '–'}</td></tr>`).join('');
+    const sepKpis = S.raw.sep ? `<div class="grid g-kpi" style="margin-bottom:12px">${kpiCard('Gaiolas fechadas na separação', fmt(SR.fechadas) + ' de ' + fmt(SR.total), STATUS.fechada.cor, pct(SR.pct))}${kpiCard('Em separação', fmt(SR.abertas), STATUS.a_mais.cor, 'ainda com pacote pendente')}${kpiCard('Pacotes pendentes', fmt(SR.pacotes), STATUS.a_mais.cor, fmt(SR.na) + ' na estação · ' + fmt(SR.cam) + ' a caminho')}</div>` : '';
+    const rows = lista.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${esc(g.rota)}</td><td>${g.onda ? 'Onda ' + g.onda : '–'}</td><td>${esc(g.doca) || '–'}</td><td>${sepB(g)}</td><td>${g.sepPacotes ? g.sepPacotes + ' (' + g.sepNa + ' na estação, ' + g.sepCam + ' a caminho)' : '0'}</td><td>${g.bipados}/${g.esperados}</td><td>${g.extraN || '–'}</td><td>${g.missingN || '–'}</td><td>${stB(g)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td><td>${esc(g.opFinal.join(', ')) || '–'}</td></tr>`).join('');
     return `${sepKpis}<div class="card"><div class="filters">
       <div class="seg">${['todos'].concat(CICLOS.filter(c => c !== 'N/D' || S.res.ciclos['N/D'].total)).map(c => `<button class="${S.ciclo === c ? 'on' : ''}" data-ciclo="${c}">${c === 'todos' ? 'Todos os ciclos' : c} <b style="font-weight:600;opacity:.7">${c === 'todos' ? S.res.gaiolas.length : S.res.ciclos[c].total}</b></button>`).join('')}</div>
       <input id="busca" class="search" placeholder="Buscar gaiola, rota ou ID do pacote…" value="${esc(S.busca)}"></div>
       <div class="chips">${chips.map(([k, l]) => `<button class="chip ${S.filtro === k ? 'on' : ''}" data-filtro="${k}">${l} <b>${base.filter(g => pass(g, k)).length}</b></button>`).join('')}</div>
-      <div class="tw"><table><thead><tr><th>Gaiola</th><th>Ciclo</th><th>Rota</th><th>Onda</th><th>Doca</th><th>Separação</th><th>Na estação</th><th>Bipados/Esperados</th><th>A mais</th><th>Faltante</th><th>Situação (auditoria)</th><th>Operador (bipou)</th><th>Operador (finalizou)</th></tr></thead><tbody>${rows || '<tr><td colspan="13" class="mut">Nenhuma gaiola neste filtro.</td></tr>'}</tbody></table></div>
+      <div class="tw"><table><thead><tr><th>Gaiola</th><th>Ciclo</th><th>Rota</th><th>Onda</th><th>Doca</th><th>Separação</th><th>Pendentes</th><th>Bipados/Esperados</th><th>A mais</th><th>Faltante</th><th>Situação (auditoria)</th><th>Operador (bipou)</th><th>Operador (finalizou)</th></tr></thead><tbody>${rows || '<tr><td colspan="13" class="mut">Nenhuma gaiola neste filtro.</td></tr>'}</tbody></table></div>
       ${lista.length > MAXROWS ? `<p class="mut">Mostrando ${MAXROWS} de ${fmt(lista.length)}. Use a busca para refinar.</p>` : ''}</div>`;
   }
 
@@ -691,16 +712,20 @@
     const tb = (arr, aj2) => arr.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${esc(g.rota)}</td><td>${g.bipados}/${g.esperados}</td>${aj2 ? `<td>${g.regN} ID(s) corrigido(s) na reauditoria</td>` : ''}<td>${esc(g.opFinal.join(', ')) || '–'}</td></tr>`).join('');
     const AR = S.res.audResumo, qac = norm(S.acBusca), pp = n => AR.pacotes ? pct(n / AR.pacotes * 100) : '–', pg = n => AR.total ? pct(n / AR.total * 100) : '–';
     const FA = { todas: g => true, concluida: g => g.audCon, andamento: g => !g.audCon, diverg: g => g.audCon && (g.cMais > 0 || g.cFalt > 0), semdiv: g => g.audCon && g.cMais === 0 && g.cFalt === 0 };
-    const baseAC = S.res.gaiolas.filter(g => g.audited && g.status !== 'cancelado' && (!qac || norm(g.gaiola).includes(qac) || norm(g.auditor).includes(qac) || norm(g.rota).includes(qac)));
-    const listaAC = baseAC.filter(FA[S.acFiltro] || FA.concluida).sort((a, b) => b.ultimaTs - a.ultimaTs);
-    const chipsAC = [['concluida', 'Concluídas'], ['semdiv', 'Concluídas sem divergência'], ['diverg', 'Concluídas com divergência'], ['andamento', 'Em andamento'], ['todas', 'Todas auditadas']];
+    const okAC = g => !qac || norm(g.gaiola).includes(qac) || norm(g.auditor).includes(qac) || norm(g.rota).includes(qac);
+    const cancRows = S.res.gaiolas.filter(g => g.canc && okAC(g)).map(g => ({ ...g, ...g.canc, cancelada: true, pendN: 0, audCon: false }));
+    const baseAC = S.res.gaiolas.filter(g => g.audited && g.status !== 'cancelado' && okAC(g));
+    FA.cancelada = g => g.cancelada;
+    const todasAC = baseAC.concat(cancRows);
+    const listaAC = (S.acFiltro === 'cancelada' ? cancRows : S.acFiltro === 'todas' ? todasAC : baseAC.filter(FA[S.acFiltro] || FA.concluida)).sort((a, b) => b.ultimaTs - a.ultimaTs);
+    const chipsAC = [['concluida', 'Concluídas'], ['semdiv', 'Concluídas sem divergência'], ['diverg', 'Concluídas com divergência'], ['andamento', 'Em andamento'], ['cancelada', 'Canceladas'], ['todas', 'Todas']];
     const sub = t => `<div class="mut" style="font-size:11.5px">${t}</div>`;
     const audCard = `<div class="card"><h3>Auditorias concluídas <span class="count">${listaAC.length}</span></h3>
-      <div class="grid g-kpi" style="margin-bottom:12px">${kpiCard('Gaiolas auditadas', fmt(AR.total), '#14213d')}${kpiCard('Concluídas', fmt(AR.concluidas), STATUS.fechada.cor, pg(AR.concluidas))}${kpiCard('Em andamento', fmt(AR.andamento), STATUS.em_auditoria.cor, pg(AR.andamento) + ' · ' + fmt(AR.pend) + ' IDs pendentes')}${kpiCard('Pacotes corretos', fmt(AR.cor), STATUS.fechada.cor, pp(AR.cor) + ' de ' + fmt(AR.pacotes))}${kpiCard('Pacotes a mais', fmt(AR.mais), STATUS.a_mais.cor, pp(AR.mais))}${kpiCard('Pacotes faltantes', fmt(AR.falt), STATUS.faltante.cor, pp(AR.falt))}</div>
+      <div class="grid g-kpi" style="margin-bottom:12px">${kpiCard('Gaiolas auditadas', fmt(AR.total), '#14213d')}${kpiCard('Concluídas', fmt(AR.concluidas), STATUS.fechada.cor, pg(AR.concluidas))}${kpiCard('Canceladas', fmt(AR.canceladas), STATUS.faltante.cor, 'auditorias canceladas')}${kpiCard('Em andamento', fmt(AR.andamento), STATUS.em_auditoria.cor, pg(AR.andamento) + ' · ' + fmt(AR.pend) + ' IDs pendentes')}${kpiCard('Pacotes corretos', fmt(AR.cor), STATUS.fechada.cor, pp(AR.cor) + ' de ' + fmt(AR.pacotes))}${kpiCard('Pacotes a mais', fmt(AR.mais), STATUS.a_mais.cor, pp(AR.mais))}${kpiCard('Pacotes faltantes', fmt(AR.falt), STATUS.faltante.cor, pp(AR.falt))}</div>
       <div class="filters"><input id="busca-ac" class="search" placeholder="Buscar gaiola, rota ou auditor…" value="${esc(S.acBusca)}"></div>
-      <div class="chips">${chipsAC.map(([k, l]) => `<button class="chip ${S.acFiltro === k ? 'on' : ''}" data-acf="${k}">${l} <b>${baseAC.filter(FA[k]).length}</b></button>`).join('')}</div>
+      <div class="chips">${chipsAC.map(([k, l]) => `<button class="chip ${S.acFiltro === k ? 'on' : ''}" data-acf="${k}">${l} <b>${(k === 'todas' ? todasAC : k === 'cancelada' ? cancRows : baseAC.filter(FA[k])).length}</b></button>`).join('')}</div>
       <div class="tw"><table><thead><tr><th>Gaiola</th><th>Auditor</th><th>Duração</th><th>Resultados</th><th>Estado</th></tr></thead><tbody>
-      ${listaAC.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b>${sub(g.ciclo + (g.onda ? ' · Onda ' + g.onda : ''))}</td><td>${esc(g.auditor) || '–'}${sub(esc(g.ultima))}</td><td>${g.duracao != null ? g.duracao + ' min' : '–'}</td><td><b>${g.cCor}</b> corretos | <b>${g.cMais}</b> a mais<br><b>${g.cFalt}</b> faltantes${g.pendN ? ' | <b>' + g.pendN + '</b> pendentes' : ''}</td><td>${g.audCon ? '<span class="badge" style="--c:#16a34a">✓ Concluída</span>' : '<span class="badge" style="--c:#4f46e5">Em andamento</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="mut">Nenhuma gaiola neste filtro.</td></tr>'}</tbody></table></div>
+      ${listaAC.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b>${sub(g.ciclo + (g.onda ? ' · Onda ' + g.onda : ''))}</td><td>${esc(g.auditor) || '–'}${sub(esc(g.ultima))}</td><td>${g.duracao != null ? g.duracao + ' min' : '–'}</td><td><b>${g.cCor}</b> corretos | <b>${g.cMais}</b> a mais<br><b>${g.cFalt}</b> faltantes${g.pendN ? ' | <b>' + g.pendN + '</b> pendentes' : ''}</td><td>${g.cancelada ? '<span class="badge" style="--c:#dc2626">✕ Cancelada</span>' : g.audCon ? '<span class="badge" style="--c:#16a34a">✓ Concluída</span>' : '<span class="badge" style="--c:#4f46e5">Em andamento</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="mut">Nenhuma gaiola neste filtro.</td></tr>'}</tbody></table></div>
       ${listaAC.length > MAXROWS ? `<p class="mut">Mostrando ${MAXROWS} de ${fmt(listaAC.length)}. Use a busca para refinar.</p>` : ''}</div>`;
     const A = S.res.ajustes, f = S.ajFiltro, nCor = A.filter(a => a.corrigido).length, nPend = A.length - nCor;
     const lA = A.filter(a => f === 'todos' || (f === 'corrigido' ? a.corrigido : !a.corrigido));
