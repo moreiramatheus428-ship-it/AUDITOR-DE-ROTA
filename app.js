@@ -446,7 +446,8 @@
         estado: !vivas.length ? 'vazio' : concluida ? 'concluida' : auditada ? 'auditada' : 'andamento' };
     });
 
-    return { gaiolas, rotas, kpi, ciclos, ondas, ondasResumo, sepResumo, audResumo, aduana, ajustes, sepHasIds, audLoaded, baseSize: base.size };
+    const sepHasStatus = has('sep', 'status');
+    return { sepHasStatus, gaiolas, rotas, kpi, ciclos, ondas, ondasResumo, sepResumo, audResumo, aduana, ajustes, sepHasIds, audLoaded, baseSize: base.size };
   }
 
   /* =====================================================================
@@ -678,9 +679,10 @@
   function vGaiolas() {
     const { base, pass, lista } = filtrar();
     const chips = [['todas', 'Todas'], ['fechada', 'Fechadas 100%'], ['a_mais', 'Com a mais'], ['faltante', 'Com faltante'], ['ajustada', 'Ajustadas'], ['pendente', 'Falta auditar'], ['cancelado', 'Canceladas'], ['sep_fechada', 'Fechadas na separação'], ['sep_aberta', 'Em separação'], ['sep_sem_aud', 'Separação fechada · falta auditar']];
-    const sepB = g => g.sepSit === 'fechada' ? (g.sepPacotes ? '<span class="badge" style="--c:#16a34a">Encerrada · com itens em falta</span>' : '<span class="badge" style="--c:#16a34a">Fechada 100% na separação</span>') : g.sepSit === 'aberta' ? '<span class="badge" style="--c:#d97706">Em separação</span>' : '<span class="badge" style="--c:#6b7280">sem dados</span>';
+    const sepB = g => g.sepSit === 'fechada' ? (g.sepPacotes ? '<span class="badge" style="--c:#16a34a">Encerrada · com itens em falta</span>' : '<span class="badge" style="--c:#16a34a">' + (S.res.sepHasStatus ? 'Fechada 100% na separação' : 'Sem pendentes') + '</span>') : g.sepSit === 'aberta' ? '<span class="badge" style="--c:#d97706">' + (S.res.sepHasStatus ? 'Em separação' : 'Com pendentes') + '</span>' : '<span class="badge" style="--c:#6b7280">sem dados</span>';
     const SR = S.res.sepResumo;
-    const sepKpis = S.raw.sep ? `<div class="grid g-kpi" style="margin-bottom:12px">${kpiCard('Gaiolas fechadas na separação', fmt(SR.fechadas) + ' de ' + fmt(SR.total), STATUS.fechada.cor, pct(SR.pct))}${kpiCard('Em separação', fmt(SR.abertas), STATUS.a_mais.cor, 'ainda com pacote pendente')}${kpiCard('Pacotes pendentes', fmt(SR.pacotes), STATUS.a_mais.cor, fmt(SR.na) + ' na estação · ' + fmt(SR.cam) + ' a caminho')}</div>` : '';
+    const sepAviso = S.raw.sep && !S.res.sepHasStatus ? '<div class="notice">Esta planilha de Separação lista só os <b>pacotes pendentes</b> e não traz o <b>Estado</b> da rota (Encerrado / Em uso). Por isso, rota com pendente aparece como <b>Com pendentes</b>, mesmo se já estiver encerrada no sistema. Rota sem nenhum pendente aparece como <b>Sem pendentes</b>.</div>' : '';
+    const sepKpis = S.raw.sep ? sepAviso + `<div class="grid g-kpi" style="margin-bottom:12px">${kpiCard('Gaiolas fechadas na separação', fmt(SR.fechadas) + ' de ' + fmt(SR.total), STATUS.fechada.cor, pct(SR.pct))}${kpiCard('Em separação', fmt(SR.abertas), STATUS.a_mais.cor, 'ainda com pacote pendente')}${kpiCard('Pacotes pendentes', fmt(SR.pacotes), STATUS.a_mais.cor, fmt(SR.na) + ' na estação · ' + fmt(SR.cam) + ' a caminho')}</div>` : '';
     const rows = lista.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${esc(g.rota)}</td><td>${g.onda ? 'Onda ' + g.onda : '–'}</td><td>${esc(g.doca) || '–'}</td><td>${sepB(g)}</td><td>${g.sepPacotes ? g.sepPacotes + ' (' + g.sepNa + ' na estação, ' + g.sepCam + ' a caminho)' : '0'}</td><td>${g.bipados}/${g.esperados}</td><td>${g.extraN || '–'}</td><td>${g.missingN || '–'}</td><td>${stB(g)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td><td>${esc(g.opFinal.join(', ')) || '–'}</td></tr>`).join('');
     return `${sepKpis}<div class="card"><div class="filters">
       <div class="seg">${['todos'].concat(CICLOS.filter(c => c !== 'N/D' || S.res.ciclos['N/D'].total)).map(c => `<button class="${S.ciclo === c ? 'on' : ''}" data-ciclo="${c}">${c === 'todos' ? 'Todos os ciclos' : c} <b style="font-weight:600;opacity:.7">${c === 'todos' ? S.res.gaiolas.length : S.res.ciclos[c].total}</b></button>`).join('')}</div>
