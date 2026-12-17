@@ -506,7 +506,7 @@
   /* =====================================================================
      INTERFACE (somente no navegador)
      ===================================================================== */
-  const S = { raw: {}, map: {}, res: null, tab: 'dashboard', ciclo: 'todos', filtro: 'todas', busca: '', divTipo: 'todos', acFiltro: 'concluida', acBusca: '', rtBusca: '', rtSel: '', ajFiltro: 'todos', aduFiltro: 'todas', onda: null, ondaFiltro: 'todas', updated: null };
+  const S = { raw: {}, map: {}, res: null, tab: 'dashboard', ciclo: 'todos', filtro: 'todas', busca: '', divTipo: 'todos', acFiltro: 'concluida', acBusca: '', rtBusca: '', rtSel: '', onBusca: '', prBusca: '', ajFiltro: 'todos', aduFiltro: 'todas', onda: null, ondaFiltro: 'todas', updated: null };
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
   let charts = {};
@@ -753,12 +753,13 @@
   }
 
   function vPrioridade() {
-    const rs = S.res.rotas, ondas = S.res.ondas;
+    const qpr = norm(S.prBusca), rs = S.res.rotas.filter(r => !qpr || norm([r.rota, r.info && r.info.doca, r.info && r.info.transp, r.info && r.info.placa, r.info && r.info.cluster].concat(r.gaiolas.map(g => g.gaiola)).join(' ')).includes(qpr)), ondas = S.res.ondas;
     const info = S.raw.rotas ? '' : '<div class="notice">Carregue a <b>Lista de rotas</b> (rota + onda) para classificar as rotas por onda.</div>';
     const keys = Object.keys(ondas).sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
     return `<div class="card"><div class="row between wrap"><h3>Prioridade por onda</h3><div class="row">
         <label class="btn sm">Carregar lista de rotas<input type="file" accept=".xlsx,.xls,.xlsm,.csv" data-up="rotas" hidden></label>
         <label class="btn sm ghost">Carregar separação<input type="file" accept=".xlsx,.xls,.xlsm,.csv" data-up="sep" hidden></label></div></div>${info}
+      <div class="filters"><input id="busca-pr" class="search" placeholder="Pesquisar rota, gaiola, doca, transportadora ou placa…" value="${esc(S.prBusca)}"></div>
       <div class="chips">${keys.map(k => `<span class="chip static">${k} <b class="r">${ondas[k].red}</b><b class="g">${ondas[k].green}</b></span>`).join('')}</div>
       <p class="mut"><span class="dotc r"></span> com pendência (prioridade, aparece primeiro) &nbsp; <span class="dotc g"></span> tudo certo &nbsp; <span class="dotc n"></span> sem gaiola na separação</p></div>
       <div class="grid g-routes">${rs.map(r => `<div class="route ${r.ring}"><div class="route-h"><b>${esc(r.rota)}</b><span class="onda">${r.onda ? 'Onda ' + r.onda : 'Sem onda'}</span></div>
@@ -811,7 +812,8 @@
       faltante: g => g.missingN > 0, a_mais: g => g.extraN > 0, cancelado: g => g.status === 'cancelado', concluida: g => g.audCon
     };
     const chips = [['todas', 'Todas'], ['concluida', 'Auditoria concluída'], ['ok', '100% auditadas'], ['falta', 'Falta auditar'], ['faltante', 'Com faltante'], ['a_mais', 'Com a mais'], ['cancelado', 'Canceladas']];
-    const lista = gs.filter(FIL[S.ondaFiltro] || FIL.todas);
+    const qon = norm(S.onBusca), okON = g => !qon || norm([g.gaiola, g.rota, g.doca, g.auditor].join(' ')).includes(qon);
+    const lista = gs.filter(FIL[S.ondaFiltro] || FIL.todas).filter(okON);
     const cards = R.map(o => { const e = ONDA_EST[o.estado], conc = S.res.gaiolas.filter(g => String(g.onda == null ? 'sem' : g.onda) === String(o.key) && g.audCon).length; return `<button class="onda-card ${String(o.key) === S.onda ? 'on' : ''}" style="--c:${e.cor}" data-onda="${o.key}">
         <div class="route-h"><b>${o.nome}</b><span class="pill" style="--c:${e.cor}">${pct(o.pct)}</span></div>
         <div class="bar" style="margin:8px 0"><i style="width:${Math.min(100, o.pct)}%"></i></div>
@@ -826,6 +828,7 @@
       <div class="ondas">${cards}</div>
       <div class="grid g-kpi">${kpiCard(titulo + ' · % fechadas', pct(vivas.length ? ok / vivas.length * 100 : 0), cur ? ONDA_EST[cur.estado].cor : '#14213d', fmt(ok) + ' de ' + fmt(vivas.length) + ' gaiolas')}${kpiCard('Auditoria concluída', fmt(vivas.filter(FIL.concluida).length), STATUS.fechada.cor, 'com ou sem divergência')}${kpiCard('Falta auditar', fmt(vivas.filter(FIL.falta).length), STATUS.pendente.cor)}${kpiCard('Com faltante', fmt(vivas.filter(FIL.faltante).length), STATUS.faltante.cor)}${kpiCard('Com a mais', fmt(vivas.filter(FIL.a_mais).length), STATUS.a_mais.cor)}${kpiCard('100% auditadas', fmt(ok), STATUS.fechada.cor)}${kpiCard('Canceladas', fmt(gs.length - vivas.length), '#6b7280')}</div>
       <div class="card"><h3>${titulo} · gaiolas <span class="count">${lista.length}</span></h3>
+      <div class="filters"><input id="busca-on" class="search" placeholder="Pesquisar rota, gaiola, doca ou auditor…" value="${esc(S.onBusca)}"></div>
       <div class="chips">${chips.map(([k, l]) => `<button class="chip ${S.ondaFiltro === k ? 'on' : ''}" data-ofil="${k}">${l} <b>${gs.filter(FIL[k]).length}</b></button>`).join('')}</div>
       <div class="tw"><table><thead><tr><th>Gaiola</th><th>Ciclo</th><th>Onda</th><th>Doca</th><th>Bipados/Esperados</th><th>A mais</th><th>Faltante</th><th>Situação</th><th>Auditor</th><th>Concluída em</th></tr></thead><tbody>${rows || '<tr><td colspan="10" class="mut">Nenhuma gaiola neste filtro.</td></tr>'}</tbody></table></div>
       ${lista.length > MAXROWS ? `<p class="mut">Mostrando ${MAXROWS} de ${fmt(lista.length)}.</p>` : ''}</div>`;
@@ -896,6 +899,8 @@
     const bac = $('#busca-ac'); if (bac) bac.oninput = e => { S.acBusca = e.target.value; const pos = e.target.selectionStart; render(); const n = $('#busca-ac'); n.focus(); n.setSelectionRange(pos, pos); };
     $$('[data-rt]').forEach(b => b.onclick = () => { S.rtSel = b.dataset.rt; S.rtBusca = b.dataset.rt; render(); });
     const brt = $('#busca-rt'); if (brt) brt.oninput = e => { S.rtBusca = e.target.value; S.rtSel = ''; const pos = e.target.selectionStart; render(); const n = $('#busca-rt'); n.focus(); n.setSelectionRange(pos, pos); };
+    const bon = $('#busca-on'); if (bon) bon.oninput = e => { S.onBusca = e.target.value; const pos = e.target.selectionStart; render(); const n = $('#busca-on'); n.focus(); n.setSelectionRange(pos, pos); };
+    const bpr = $('#busca-pr'); if (bpr) bpr.oninput = e => { S.prBusca = e.target.value; const pos = e.target.selectionStart; render(); const n = $('#busca-pr'); n.focus(); n.setSelectionRange(pos, pos); };
     $$('[data-onda]').forEach(b => b.onclick = () => { S.onda = b.dataset.onda; render(); });
     $$('[data-ofil]').forEach(b => b.onclick = () => { S.ondaFiltro = b.dataset.ofil; render(); });
     $$('[data-aj]').forEach(b => b.onclick = () => { S.ajFiltro = b.dataset.aj; render(); });
