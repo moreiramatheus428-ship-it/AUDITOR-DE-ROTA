@@ -76,7 +76,8 @@
   function autoMap(kind, headers) {
     const hn = headers.map(norm), map = {}, used = new Set(), order = ORDER[kind];
     for (const f of order) {
-      const i = hn.findIndex((h, ix) => !used.has(ix) && SYN[f].includes(h));
+      const sy = (f === 'status' && kind === 'sep') ? SYN.status.concat(['estado', 'state', 'estado da rota', 'estado da gaiola', 'route status']) : SYN[f];
+      const i = hn.findIndex((h, ix) => !used.has(ix) && sy.includes(h));
       if (i >= 0) { map[f] = headers[i]; used.add(i); }
     }
     for (const f of order) {
@@ -123,7 +124,7 @@
   }
   const CICLOS = ['AM', 'PM', 'SD', 'CPM', 'N/D'];
   const isCancel = s => /cancel/.test(norm(s));
-  const isAberta = s => /nao fech|n fech|abert|pendente|open|nao finaliz|andamento|pending|not clos|unclos|not final|not complet|incomplete|in progress/.test(norm(s));
+  const isAberta = s => /em uso|in use|nao fech|n fech|abert|pendente|open|nao finaliz|andamento|pending|not clos|unclos|not final|not complet|incomplete|in progress/.test(norm(s));
   const isFechada = s => !isAberta(s) && /fechad|closed|finaliz|final|conclu|complet|done|encerr/.test(norm(s));
   const parseOnda = v => { const m = txt(v).match(/\d+/); return m ? parseInt(m[0], 10) : null; };
 
@@ -326,7 +327,7 @@
         audCon: audited && status !== 'em_auditoria' && status !== 'cancelado',
         sepPacotes: g.sepRows, sepNa: g.sepNa, sepCam: g.sepCam,
         // Separação lista só PENDENTES (na estação / a caminho). Sem pendente = encerrada (100% separada).
-        sepSit: !sepLoaded ? 'nd' : (g.aberta ? 'aberta' : g.fechadaSep && g.sepRows === 0 ? 'fechada' : g.sepRows > 0 ? 'aberta' : 'fechada'),
+        sepSit: !sepLoaded ? 'nd' : (g.fechadaSep && !g.aberta ? 'fechada' : g.aberta ? 'aberta' : g.sepRows > 0 ? 'aberta' : 'fechada'),
         extraN, missingN, regN, opBipou: [...g.opB], opFinal: [...g.opF], rotasCorretas, items
       });
     });
@@ -677,7 +678,7 @@
   function vGaiolas() {
     const { base, pass, lista } = filtrar();
     const chips = [['todas', 'Todas'], ['fechada', 'Fechadas 100%'], ['a_mais', 'Com a mais'], ['faltante', 'Com faltante'], ['ajustada', 'Ajustadas'], ['pendente', 'Falta auditar'], ['cancelado', 'Canceladas'], ['sep_fechada', 'Fechadas na separação'], ['sep_aberta', 'Em separação'], ['sep_sem_aud', 'Separação fechada · falta auditar']];
-    const sepB = g => g.sepSit === 'fechada' ? '<span class="badge" style="--c:#16a34a">Fechada 100% na separação</span>' : g.sepSit === 'aberta' ? '<span class="badge" style="--c:#d97706">Em separação</span>' : '<span class="badge" style="--c:#6b7280">sem dados</span>';
+    const sepB = g => g.sepSit === 'fechada' ? (g.sepPacotes ? '<span class="badge" style="--c:#16a34a">Encerrada · com itens em falta</span>' : '<span class="badge" style="--c:#16a34a">Fechada 100% na separação</span>') : g.sepSit === 'aberta' ? '<span class="badge" style="--c:#d97706">Em separação</span>' : '<span class="badge" style="--c:#6b7280">sem dados</span>';
     const SR = S.res.sepResumo;
     const sepKpis = S.raw.sep ? `<div class="grid g-kpi" style="margin-bottom:12px">${kpiCard('Gaiolas fechadas na separação', fmt(SR.fechadas) + ' de ' + fmt(SR.total), STATUS.fechada.cor, pct(SR.pct))}${kpiCard('Em separação', fmt(SR.abertas), STATUS.a_mais.cor, 'ainda com pacote pendente')}${kpiCard('Pacotes pendentes', fmt(SR.pacotes), STATUS.a_mais.cor, fmt(SR.na) + ' na estação · ' + fmt(SR.cam) + ' a caminho')}</div>` : '';
     const rows = lista.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${esc(g.rota)}</td><td>${g.onda ? 'Onda ' + g.onda : '–'}</td><td>${esc(g.doca) || '–'}</td><td>${sepB(g)}</td><td>${g.sepPacotes ? g.sepPacotes + ' (' + g.sepNa + ' na estação, ' + g.sepCam + ' a caminho)' : '0'}</td><td>${g.bipados}/${g.esperados}</td><td>${g.extraN || '–'}</td><td>${g.missingN || '–'}</td><td>${stB(g)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td><td>${esc(g.opFinal.join(', ')) || '–'}</td></tr>`).join('');
