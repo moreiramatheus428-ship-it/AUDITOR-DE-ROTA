@@ -145,6 +145,12 @@
      ===================================================================== */
   function compute(raw, map) {
     raw = raw || {}; map = map || {};
+    // Se a coluna "Localização do pacote" não foi reconhecida pelo nome, procura pelo conteúdo (Na estação / Caminho para a estação)
+    if (raw.sep && raw.sep.rows && raw.sep.rows.length && !(map.sep && map.sep.local)) {
+      const amostra = raw.sep.rows.slice(0, 50), usadas = new Set(Object.values(map.sep || {}));
+      const h = Object.keys(raw.sep.rows[0]).find(k => !usadas.has(k) && amostra.filter(r => /caminho|estac/.test(norm(r[k]))).length >= Math.max(1, amostra.length * 0.5));
+      if (h) { map = Object.assign({}, map); map.sep = Object.assign({}, map.sep, { local: h }); }
+    }
     const col = (kind, row, f) => {
       const h = map[kind] && map[kind][f]; let v = h ? txt(row[h]) : '';
       if (f === 'rota' || f === 'gaiola') { if (kind === 'adu') v = v.split('|')[0]; v = cleanCode(v); } // aduana: remove "| 477222964"
@@ -327,7 +333,7 @@
         audCon: audited && status !== 'em_auditoria' && status !== 'cancelado',
         sepPacotes: g.sepRows, sepNa: g.sepNa, sepCam: g.sepCam,
         // Separação lista só PENDENTES (na estação / a caminho). Sem pendente = encerrada (100% separada).
-        sepSit: !sepLoaded ? 'nd' : (g.fechadaSep && !g.aberta ? 'fechada' : g.aberta ? 'aberta' : g.sepRows > 0 ? 'aberta' : 'fechada'),
+        sepSit: !sepLoaded ? 'nd' : (g.fechadaSep && !g.aberta ? 'fechada' : g.aberta ? 'aberta' : g.audRows > 0 ? 'fechada' : g.sepRows > 0 ? 'aberta' : 'fechada'),
         extraN, missingN, regN, opBipou: [...g.opB], opFinal: [...g.opF], rotasCorretas, items
       });
     });
