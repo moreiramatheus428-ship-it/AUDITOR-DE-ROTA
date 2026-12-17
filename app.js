@@ -808,26 +808,26 @@
     const vivas = gs.filter(g => g.status !== 'cancelado');
     const FIL = {
       todas: g => true, ok: g => g.status === 'fechada' || g.status === 'ajustada', falta: g => PENDENTES.includes(g.status),
-      faltante: g => g.missingN > 0, a_mais: g => g.extraN > 0, cancelado: g => g.status === 'cancelado'
+      faltante: g => g.missingN > 0, a_mais: g => g.extraN > 0, cancelado: g => g.status === 'cancelado', concluida: g => g.audCon
     };
-    const chips = [['todas', 'Todas'], ['ok', '100% auditadas'], ['falta', 'Falta auditar'], ['faltante', 'Com faltante'], ['a_mais', 'Com a mais'], ['cancelado', 'Canceladas']];
+    const chips = [['todas', 'Todas'], ['concluida', 'Auditoria concluída'], ['ok', '100% auditadas'], ['falta', 'Falta auditar'], ['faltante', 'Com faltante'], ['a_mais', 'Com a mais'], ['cancelado', 'Canceladas']];
     const lista = gs.filter(FIL[S.ondaFiltro] || FIL.todas);
-    const cards = R.map(o => { const e = ONDA_EST[o.estado]; return `<button class="onda-card ${String(o.key) === S.onda ? 'on' : ''}" style="--c:${e.cor}" data-onda="${o.key}">
+    const cards = R.map(o => { const e = ONDA_EST[o.estado], conc = S.res.gaiolas.filter(g => String(g.onda == null ? 'sem' : g.onda) === String(o.key) && g.audCon).length; return `<button class="onda-card ${String(o.key) === S.onda ? 'on' : ''}" style="--c:${e.cor}" data-onda="${o.key}">
         <div class="route-h"><b>${o.nome}</b><span class="pill" style="--c:${e.cor}">${pct(o.pct)}</span></div>
         <div class="bar" style="margin:8px 0"><i style="width:${Math.min(100, o.pct)}%"></i></div>
         <div class="onda-st">${e.txt}</div>
         <div class="route-s">${o.rotasOk}/${o.rotas} rotas · ${o.ok}/${o.vivas} gaiolas</div>
-        <div class="tags">${o.naoAud ? `<span class="tag" style="--c:#2563eb">${o.naoAud} falta auditar</span>` : ''}${o.faltante ? `<span class="tag" style="--c:#dc2626">${o.faltante} faltante</span>` : ''}${o.aMais ? `<span class="tag" style="--c:#d97706">${o.aMais} a mais</span>` : ''}</div></button>`; }).join('');
+        <div class="tags">${conc ? `<span class="tag" style="--c:#16a34a">${conc} auditoria concluída</span>` : ''}${o.naoAud ? `<span class="tag" style="--c:#2563eb">${o.naoAud} falta auditar</span>` : ''}${o.faltante ? `<span class="tag" style="--c:#dc2626">${o.faltante} faltante</span>` : ''}${o.aMais ? `<span class="tag" style="--c:#d97706">${o.aMais} a mais</span>` : ''}</div></button>`; }).join('');
     const titulo = cur ? cur.nome : 'Todas as ondas';
-    const rows = lista.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${g.onda ? 'Onda ' + g.onda : '–'}</td><td>${esc(g.doca) || '–'}</td><td>${g.bipados}/${g.esperados}</td><td>${g.extraN || '–'}</td><td>${g.missingN || '–'}</td><td>${stB(g)}</td><td>${esc(g.opBipou.join(', ')) || '–'}</td><td>${esc(g.opFinal.join(', ')) || '–'}</td></tr>`).join('');
+    const rows = lista.slice(0, MAXROWS).map(g => `<tr class="click" data-g="${esc(g.gaiola)}"><td><b>${esc(g.gaiola)}</b></td><td>${g.ciclo}</td><td>${g.onda ? 'Onda ' + g.onda : '–'}</td><td>${esc(g.doca) || '–'}</td><td>${g.bipados}/${g.esperados}</td><td>${g.extraN || '–'}</td><td>${g.missingN || '–'}</td><td>${stB(g)}</td><td>${esc(g.auditor) || '–'}</td><td>${g.audCon ? esc(g.ultima) : '–'}</td></tr>`).join('');
     const ok = vivas.filter(FIL.ok).length;
     return `<div class="card"><div class="row between wrap"><h3>Filtro de ondas</h3><button class="btn sm ${S.onda === 'todas' ? '' : 'ghost'}" data-onda="todas">Todas as ondas</button></div>
       <p class="mut">Clique em uma onda para ver quais gaiolas já foram 100% auditadas, quais ainda faltam e onde teve faltante ou a mais.</p></div>
       <div class="ondas">${cards}</div>
-      <div class="grid g-kpi">${kpiCard(titulo + ' · % fechadas', pct(vivas.length ? ok / vivas.length * 100 : 0), cur ? ONDA_EST[cur.estado].cor : '#14213d', fmt(ok) + ' de ' + fmt(vivas.length) + ' gaiolas')}${kpiCard('Falta auditar', fmt(vivas.filter(FIL.falta).length), STATUS.pendente.cor)}${kpiCard('Com faltante', fmt(vivas.filter(FIL.faltante).length), STATUS.faltante.cor)}${kpiCard('Com a mais', fmt(vivas.filter(FIL.a_mais).length), STATUS.a_mais.cor)}${kpiCard('100% auditadas', fmt(ok), STATUS.fechada.cor)}${kpiCard('Canceladas', fmt(gs.length - vivas.length), '#6b7280')}</div>
+      <div class="grid g-kpi">${kpiCard(titulo + ' · % fechadas', pct(vivas.length ? ok / vivas.length * 100 : 0), cur ? ONDA_EST[cur.estado].cor : '#14213d', fmt(ok) + ' de ' + fmt(vivas.length) + ' gaiolas')}${kpiCard('Auditoria concluída', fmt(vivas.filter(FIL.concluida).length), STATUS.fechada.cor, 'com ou sem divergência')}${kpiCard('Falta auditar', fmt(vivas.filter(FIL.falta).length), STATUS.pendente.cor)}${kpiCard('Com faltante', fmt(vivas.filter(FIL.faltante).length), STATUS.faltante.cor)}${kpiCard('Com a mais', fmt(vivas.filter(FIL.a_mais).length), STATUS.a_mais.cor)}${kpiCard('100% auditadas', fmt(ok), STATUS.fechada.cor)}${kpiCard('Canceladas', fmt(gs.length - vivas.length), '#6b7280')}</div>
       <div class="card"><h3>${titulo} · gaiolas <span class="count">${lista.length}</span></h3>
       <div class="chips">${chips.map(([k, l]) => `<button class="chip ${S.ondaFiltro === k ? 'on' : ''}" data-ofil="${k}">${l} <b>${gs.filter(FIL[k]).length}</b></button>`).join('')}</div>
-      <div class="tw"><table><thead><tr><th>Gaiola</th><th>Ciclo</th><th>Onda</th><th>Doca</th><th>Bipados/Esperados</th><th>A mais</th><th>Faltante</th><th>Situação</th><th>Operador (bipou)</th><th>Operador (finalizou)</th></tr></thead><tbody>${rows || '<tr><td colspan="10" class="mut">Nenhuma gaiola neste filtro.</td></tr>'}</tbody></table></div>
+      <div class="tw"><table><thead><tr><th>Gaiola</th><th>Ciclo</th><th>Onda</th><th>Doca</th><th>Bipados/Esperados</th><th>A mais</th><th>Faltante</th><th>Situação</th><th>Auditor</th><th>Concluída em</th></tr></thead><tbody>${rows || '<tr><td colspan="10" class="mut">Nenhuma gaiola neste filtro.</td></tr>'}</tbody></table></div>
       ${lista.length > MAXROWS ? `<p class="mut">Mostrando ${MAXROWS} de ${fmt(lista.length)}.</p>` : ''}</div>`;
   }
 
